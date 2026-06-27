@@ -1,0 +1,14 @@
+real estate
+dentist
+lawyer
+accountant
+car dealer
+gym
+spa
+coffee shop
+bakery
+pharmacy
+bar
+cleaning service
+roofing contractor
+auto repair
