@@ -1,9 +1,7 @@
-import argparse
 import json
 import random
+import re
 import time
-from dataclasses import asdict, dataclass
-from pathlib import Path
 
 import pandas as pd
 from playwright.sync_api import sync_playwright
@@ -16,19 +14,6 @@ COOKIES_FILE = "cookies.json"
 LOCATIONS_FILE = "locations.txt"
 CATEGORIES_FILE = "categories.txt"
 DELAY_BETWEEN_SEARCHES = (4, 8)
-
-
-# --------------------- DATA MODELS ---------------------
-
-@dataclass
-class Business:
-    store_name: str = None
-    description: str = None
-    address: str = None
-    phone: str = None
-    website: str = None
-    review_score: float = None
-    review_count: int = None
 
 
 # --------------------- FILE UTILITIES ---------------------
@@ -47,13 +32,10 @@ def load_categories(file_path=CATEGORIES_FILE):
 
 def load_existing_results(output_path):
     try:
-        with open(str(output_path), "r", encoding="utf-8") as f:
+        with open(output_path, "r", encoding="utf-8") as f:
             results = json.load(f)
             done_set = {
-                (
-                    entry.get("search_location"),
-                    entry.get("search_category"),
-                )
+                (entry.get("search_location"), entry.get("search_category"))
                 for entry in results
                 if entry.get("search_location") and entry.get("search_category")
             }
@@ -63,7 +45,7 @@ def load_existing_results(output_path):
 
 
 def save_progress(results, output_path):
-    with open(str(output_path), "w", encoding="utf-8") as f:
+    with open(output_path, "w", encoding="utf-8") as f:
         json.dump(results, f, ensure_ascii=False, indent=2)
 
 
@@ -89,7 +71,7 @@ def normalize_and_dedupe_df(df: pd.DataFrame) -> pd.DataFrame:
     return df
 
 
-def write_excel(df: pd.DataFrame, output_path: Path):
+def write_excel(df: pd.DataFrame, output_path: str):
     writer = pd.ExcelWriter(output_path, engine="xlsxwriter")
     df.to_excel(writer, sheet_name="Stores", index=False)
     workbook = writer.book
@@ -116,7 +98,7 @@ def write_excel(df: pd.DataFrame, output_path: Path):
     writer.close()
 
 
-def write_csv(df: pd.DataFrame, output_path: Path):
+def write_csv(df: pd.DataFrame, output_path: str):
     df.to_csv(output_path, index=False)
 
 
@@ -211,7 +193,7 @@ def scrape_google_maps_for_query(page, location, category, all_results, output_p
     previous_signature = None
 
     for index in range(listing_count):
-        business = Business()
+        business = {}
         try:
             listing = listings.nth(index)
             listing.scroll_into_view_if_needed()
@@ -226,26 +208,26 @@ def scrape_google_maps_for_query(page, location, category, all_results, output_p
                 continue
 
             try:
-                business.store_name = page.locator('//h1[contains(@class, "DUwDvf")]').inner_text().strip()
+                business["store_name"] = page.locator('//h1[contains(@class, "DUwDvf")]').inner_text().strip()
             except:
-                business.store_name = "N/A"
+                business["store_name"] = "N/A"
 
             try:
                 desc_locator = page.locator("div.PYvSYb")
                 if desc_locator.count() > 0:
-                    business.description = desc_locator.first.inner_text().strip()
+                    business["description"] = desc_locator.first.inner_text().strip()
             except:
                 pass
 
             try:
-                business.address = page.locator(
+                business["address"] = page.locator(
                     '//button[@data-item-id="address"]//div[contains(@class, "fontBodyMedium")]'
                 ).inner_text().strip()
             except:
                 pass
 
             try:
-                business.phone = page.locator(
+                business["phone"] = page.locator(
                     '//button[contains(@data-item-id, "phone:tel:")]//div[contains(@class, "fontBodyMedium")]'
                 ).inner_text().strip()
             except:
@@ -256,42 +238,41 @@ def scrape_google_maps_for_query(page, location, category, all_results, output_p
                     '//a[contains(@data-item-id, "authority")]//div[contains(@class, "fontBodyMedium")]'
                 )
                 if website_locator.count() > 0:
-                    business.website = website_locator.first.inner_text().strip()
+                    business["website"] = website_locator.first.inner_text().strip()
             except:
                 pass
 
             try:
                 score_str = page.locator('//div[contains(@class, "F7nice")]//span[@aria-hidden="true"]').first.inner_text().strip()
-                business.review_score = float(score_str)
+                business["review_score"] = float(score_str)
 
                 count_str = page.locator(
                     '//div[contains(@class, "F7nice")]//span[contains(@aria-label, "reviews")]'
                 ).first.inner_text().strip()
                 match = re.search(r"\d+", count_str.replace(",", ""))
                 if match:
-                    business.review_count = int(match.group())
+                    business["review_count"] = int(match.group())
             except:
                 pass
 
-            data_dict = asdict(business)
-            data_dict["search_location"] = location
-            data_dict["search_category"] = category
+            business["search_location"] = location
+            business["search_category"] = category
 
             business_key = (
-                data_dict.get("store_name"),
-                data_dict.get("address"),
-                data_dict.get("phone"),
-                data_dict.get("website"),
+                business.get("store_name"),
+                business.get("address"),
+                business.get("phone"),
+                business.get("website"),
             )
             if business_key in seen_business_keys:
-                print(f"⏭️ Skipping duplicate listing: {business.store_name}")
+                print(f"⏭️ Skipping duplicate listing: {business.get('store_name')}")
                 continue
 
             seen_business_keys.add(business_key)
-            results.append(data_dict)
-            all_results.append(data_dict)
+            results.append(business)
+            all_results.append(business)
             save_progress(all_results, output_path)
-            print(f"💾 Saved: {business.store_name}")
+            print(f"💾 Saved: {business.get('store_name')}")
 
         except Exception as e:
             print("❌ Error while scraping listing:", e)
@@ -299,34 +280,19 @@ def scrape_google_maps_for_query(page, location, category, all_results, output_p
     return results
 
 
-def save_final_output(all_results, output_format, xlsx_path: Path, csv_path: Path):
+def save_final_output(all_results, xlsx_path: str, csv_path: str):
     df = pd.DataFrame(all_results)
     df = normalize_and_dedupe_df(df)
-
-    if output_format == "xlsx":
-        write_excel(df, xlsx_path)
-        print(f"✅ Final Excel saved to {xlsx_path}")
-    elif output_format == "csv":
-        write_csv(df, csv_path)
-        print(f"✅ Final CSV saved to {csv_path}")
-
-
-def parse_args():
-    parser = argparse.ArgumentParser(description="Google Maps scraping and export")
-    parser.add_argument(
-        "--format",
-        choices=["xlsx", "csv"],
-        default="xlsx",
-        help="Output format for the final export",
-    )
-    return parser.parse_args()
+    write_excel(df, xlsx_path)
+    write_csv(df, csv_path)
+    print(f"✅ Final Excel saved to {xlsx_path}")
+    print(f"✅ Final CSV saved to {csv_path}")
 
 
 # --------------------- MAIN ---------------------
 
 def main():
-    args = parse_args()
-    all_results, completed_combos = load_existing_results(Path(OUTPUT_JSON))
+    all_results, completed_combos = load_existing_results(OUTPUT_JSON)
     locations = load_locations()
     categories = load_categories()
 
@@ -334,30 +300,21 @@ def main():
         browser = p.chromium.launch(headless=False)
         context = browser.new_context()
 
-        cookies_path = Path(COOKIES_FILE)
-        if cookies_path.exists():
-            try:
-                with cookies_path.open("r", encoding="utf-8") as f:
-                    content = f.read().strip()
-                    if content:
-                        cookies = json.loads(content)
-                        context.add_cookies(cookies)
-                        print("✅ Cookies loaded.")
-                    else:
-                        print("⚠️ cookies.json exists but is empty.")
-                        print("Problem: cookies.json must contain a valid JSON array of cookies.")
-                        print("Create it by signing in to Google Maps in the browser and letting this script save cookies for you,")
-                        print("or provide a valid Playwright cookies JSON file with the same filename.")
-            except json.JSONDecodeError:
-                print("⚠️ cookies.json exists but contains invalid JSON.")
-                print("Problem: cookies.json is not valid JSON.")
-                print("Create a valid cookies.json by exporting cookies from a signed-in browser session and saving them as a JSON array.")
-            except Exception as e:
-                print(f"⚠️ Failed to load cookies.json: {e}")
-                print("Problem: there was an error reading cookies.json.")
-                print("Create or replace cookies.json with a valid JSON cookies array from Playwright.")
-        else:
+        try:
+            with open(COOKIES_FILE, "r", encoding="utf-8") as f:
+                cookie_data = f.read().strip()
+                if cookie_data:
+                    cookies = json.loads(cookie_data)
+                    context.add_cookies(cookies)
+                    print("✅ Cookies loaded.")
+                else:
+                    print("⚠️ cookies.json exists but is empty.\nProblem: cookies.json must contain a valid JSON array of cookies.\nCreate it by signing in to Google Maps in the browser and letting this script save cookies for you,\nor provide a valid Playwright cookies JSON file with the same filename.")
+        except FileNotFoundError:
             print("⚠️ No cookies.json found. Proceeding without cookies.")
+        except json.JSONDecodeError:
+            print("⚠️ cookies.json exists but contains invalid JSON.\nProblem: cookies.json is not valid JSON.\nCreate a valid cookies.json by exporting cookies from a signed-in browser session and saving them as a JSON array.")
+        except Exception as e:
+            print(f"⚠️ Failed to load cookies.json: {e}\nProblem: there was an error reading cookies.json.\nCreate or replace cookies.json with a valid JSON cookies array from Playwright.")
 
         page = context.new_page()
 
@@ -375,7 +332,7 @@ def main():
                         location,
                         category,
                         all_results,
-                        Path(OUTPUT_JSON),
+                        OUTPUT_JSON,
                     )
                     completed_combos.add(combo_key)
                     print(f"✅ Completed '{category}' in {location}: {len(results)} listings scraped.")
@@ -394,7 +351,7 @@ def main():
 
         browser.close()
 
-    save_final_output(all_results, args.format, Path(OUTPUT_XLSX), Path(OUTPUT_CSV))
+    save_final_output(all_results, OUTPUT_XLSX, OUTPUT_CSV)
     print(f"🎉 Scraping complete. {len(all_results)} total listings collected.")
 
 
